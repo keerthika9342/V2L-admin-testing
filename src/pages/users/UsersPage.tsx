@@ -18,6 +18,9 @@ import { geoApi } from '../../api/geo'
 
 type CreateRole = 'admin' | 'leader' | 'member' | 'beneficiary'
 
+// Members and Beneficiaries share the same geographic data and creation flow.
+const usesCascadingLocation = (role: CreateRole) => role === 'member' || role === 'beneficiary'
+
 // Indian mobile number: exactly 10 digits, starting with 6-9 — matches the
 // backend's CreateAdminSerializer.validate_mobile.
 const isValidIndianMobile = (value: string) => /^[6-9]\d{9}$/.test(value)
@@ -79,6 +82,7 @@ export const UsersPage: React.FC = () => {
   const [editModal, setEditModal] = useState<User | null>(null)
   const [editForm, setEditForm] = useState<Record<string, any>>({})
   const [editPhoto, setEditPhoto] = useState<File | null>(null)
+  const editLoadRequest = useRef(0)
   const editSubmittingRef = useRef(false)
 
   // Queries
@@ -103,6 +107,13 @@ export const UsersPage: React.FC = () => {
   })
 
   const areas = areasData?.results ?? areasData ?? []
+  // A member's saved area may be on a later page of the flat area API.
+  // Preserve it in the edit dropdown rather than displaying an empty selection.
+  const editAreas = editModal?.role === 'member' && editModal.area != null &&
+    !areas.some((a: any) => String(a.id) === String(editModal.area))
+    ? [...areas, { id: editModal.area, name: editModal.area_name, pin_code: editModal.pin_code,
+        district_name: editModal.district_name, state_name: editModal.state_name }]
+    : areas
   const levels = levelsData?.results ?? levelsData ?? []
   const users: User[] = data?.results ?? []
 
@@ -122,7 +133,7 @@ export const UsersPage: React.FC = () => {
   const createMutation = useMutation({
     mutationFn: async (data: Record<string, string>) => {
       let payload = { ...data }
-      if (createRole === 'beneficiary' && payload.area?.startsWith('new:')) {
+      if (usesCascadingLocation(createRole) && payload.area?.startsWith('new:')) {
         const parts = payload.area.split(':')
         const villageId = Number(parts[1])
         const areaName = decodeURIComponent(parts.slice(2).join(':')).trim()
@@ -131,6 +142,9 @@ export const UsersPage: React.FC = () => {
         }
         const resolved = await geoApi.resolveBeneficiaryArea(villageId, areaName)
         payload = { ...payload, area: String(resolved.data.id) }
+        // Keep the shared geography options current, including newly created streets.
+        qc.invalidateQueries({ queryKey: ['geo-areas-by-village', String(villageId)] })
+        qc.invalidateQueries({ queryKey: ['areas-all'] })
       }
       return adminManagementApi.createAdmin({ ...payload, role: createRole })
     },
@@ -203,7 +217,20 @@ export const UsersPage: React.FC = () => {
   const ef = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setEditForm(p => ({ ...p, [k]: e.target.value }))
 
-  const openEdit = (user: User) => {
+  const openEdit = async (user: User) => {
+    const requestId = ++editLoadRequest.current
+    // The list endpoint omits personal fields. Load the saved Member profile
+    // before displaying or editing it, so values such as gender aren't lost.
+    if (user.role === 'member') {
+      try {
+        const response = await authApi.getUserDetail(user.id)
+        if (requestId !== editLoadRequest.current) return
+        user = { ...user, ...response.data }
+      } catch {
+        if (requestId === editLoadRequest.current) toast.error('Unable to load member details. Please try again.')
+        return
+      }
+    }
     setEditForm({
       full_name: user.full_name,
       mobile: user.mobile,
@@ -222,6 +249,7 @@ export const UsersPage: React.FC = () => {
   }
 
   const openCreate = (role: CreateRole) => {
+    ++editLoadRequest.current
     setCreateRole(role)
     setForm({})
     setFormErrors({})
@@ -401,7 +429,7 @@ export const UsersPage: React.FC = () => {
             <CascadingAreaPicker key={editModal?.id} value={editForm.area ?? ''} onChange={area => setEditForm(p => ({ ...p, area }))} />
           ) : (
             <Select label="Area" value={String(editForm.area ?? '')} onChange={ef('area')}
-              options={areas.map((a: any) => ({ value: a.id, label: `${a.name}${a.pin_code ? ` (${a.pin_code})` : ''} — ${a.district_name}, ${a.state_name}` }))}
+              options={editAreas.map((a: any) => ({ value: a.id, label: `${a.name}${a.pin_code ? ` (${a.pin_code})` : ''} — ${a.district_name}, ${a.state_name}` }))}
               placeholder="Select area" />
           )}
 
@@ -437,7 +465,19 @@ export const UsersPage: React.FC = () => {
               onClick={() => {
                 if (editSubmittingRef.current || !editModal) return
                 editSubmittingRef.current = true
-                editMutation.mutate({ id: editModal.id, data: editForm })
+                if (editModal.role === 'member') {
+                  const memberData = { ...editForm }
+                  delete memberData.leader_level_id
+                  // DRF expects null rather than an empty string for optional dates/integers.
+                  if (!editPhoto) {
+                    if (memberData.age === '') memberData.age = null
+                    if (memberData.dob === '') memberData.dob = null
+                    if (memberData.area === '') memberData.area = null
+                  }
+                  editMutation.mutate({ id: editModal.id, data: memberData })
+                } else {
+                  editMutation.mutate({ id: editModal.id, data: editForm })
+                }
               }}>
               Save Changes
             </Button>
@@ -511,7 +551,7 @@ export const UsersPage: React.FC = () => {
             />
             <PasswordInput label="Password *" value={form.password ?? ''} onChange={af('password')} error={formErrors.password} />
             <PasswordInput label="Confirm Password *" value={form.confirm_password ?? ''} onChange={af('confirm_password')} error={formErrors.confirm_password} />
-            {createRole === 'beneficiary' ? (
+            {usesCascadingLocation(createRole) ? (
               <CascadingAreaPicker key={createRole} value={form.area ?? ''}
                 onChange={area => { setForm(p => ({ ...p, area })); setFormErrors(p => ({ ...p, area: '' })) }}
                 error={formErrors.area} />
@@ -550,7 +590,7 @@ export const UsersPage: React.FC = () => {
                 if (!isValidIndianMobile(form.mobile ?? '')) {
                   errs.mobile = 'Enter a valid 10-digit Indian mobile number (e.g. 9876543210).'
                 }
-                if (createRole === 'beneficiary' && !form.area) {
+                if (usesCascadingLocation(createRole) && !form.area) {
                   errs.area = 'Select a village and enter or select an area.'
                 }
                 if ((form.password ?? '') !== (form.confirm_password ?? '')) {

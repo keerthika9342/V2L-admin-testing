@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { geoApi } from '../../api/geo'
 import { SearchableGeoSelect } from './SearchableGeoSelect'
@@ -28,12 +28,12 @@ export const CascadingAreaPicker: React.FC<{ value: string | number; onChange: (
   const selectedDistrict = districts.find(x => x.id === selectedArea?.district)
   const districtId = districtOverride ?? String(selectedDistrict?.id ?? '')
   const divisionsQuery = useQuery({queryKey:['geo-divisions',districtId],queryFn:()=>geoApi.getAllRevenueDivisions(Number(districtId)).then(r=>unpack(r.data)),enabled:!!districtId})
-  const divisions = (divisionsQuery.data ?? []).filter(d => String(d.district) === districtId)
+  const divisions = useMemo(() => (divisionsQuery.data ?? []).filter(d => String(d.district) === districtId), [divisionsQuery.data, districtId])
   const [allTaluks, setAllTaluks] = useState<Place[]>([])
   const [allVillages,setAllVillages] = useState<Place[]>([])
   // On editing, recover the hierarchy via the available district's division/taluk lists.
-  useEffect(()=>{ if (!selectedArea?.village || !districtId) return; let alive=true; Promise.all(divisions.map(d=>geoApi.getAllTaluks(d.id).then(r=>unpack(r.data)))).then(groups=>{ if(alive) setAllTaluks(groups.flat()) }).catch(()=>{}); return ()=>{alive=false} },[selectedArea?.village,districtId,divisions])
-  useEffect(()=>{ if (!selectedArea?.village || !allTaluks.length) return; let alive=true; Promise.all(allTaluks.map(t=>geoApi.getAllVillages(t.id).then(r=>unpack(r.data)))).then(groups=>{if(alive) setAllVillages(groups.flat())}).catch(()=>{});return ()=>{alive=false} },[selectedArea?.village,allTaluks])
+  useEffect(()=>{ if (villageOverride !== null || !selectedArea?.village || !districtId || !divisions.length) return; let alive=true; Promise.all(divisions.map(d=>geoApi.getAllTaluks(d.id).then(r=>unpack(r.data)))).then(groups=>{ if(alive) setAllTaluks(groups.flat()) }).catch(()=>{}); return ()=>{alive=false} },[selectedArea?.village,districtId,divisions,villageOverride])
+  useEffect(()=>{ if (villageOverride !== null || !selectedArea?.village || !allTaluks.length) return; let alive=true; Promise.all(allTaluks.map(t=>geoApi.getAllVillages(t.id).then(r=>unpack(r.data)))).then(groups=>{if(alive) setAllVillages(groups.flat())}).catch(()=>{});return ()=>{alive=false} },[selectedArea?.village,allTaluks,villageOverride])
   const originalVillage = allVillages.find(v=>v.id === selectedArea?.village)
   const originalTaluk = allTaluks.find(t=>t.id === originalVillage?.taluk)
   const divisionId = divisionOverride ?? String(originalTaluk?.revenue_division ?? '')
@@ -49,7 +49,7 @@ export const CascadingAreaPicker: React.FC<{ value: string | number; onChange: (
   const availableAreas = (areasQuery.data ?? []).filter(a => String(a.village) === villageId && String(a.district) === districtId)
   const pendingArea = String(value ?? '').startsWith('new:') ? String(value).split(':') : null
   const typedAreaName = pendingArea && pendingArea[1] === villageId ? decodeURIComponent(pendingArea.slice(2).join(':')) : ''
-  return <div className="col-span-2 space-y-3">
+  return <div className="col-span-full space-y-3">
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <SearchableGeoSelect label="Country *" value={countryId} placeholder="Select Country" options={opts(countries)} onChange={id=>{setCountry(id);setState('');setDistrict('');setDivision('');setTaluk('');setVillage('');clear()}} />
       <SearchableGeoSelect label="State *" value={stateId} placeholder="Select State" disabled={!countryId} options={opts(availableStates)} onChange={id=>{setState(id);setDistrict('');setDivision('');setTaluk('');setVillage('');clear()}} />

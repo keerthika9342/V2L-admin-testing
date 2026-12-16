@@ -153,7 +153,7 @@ export const UsersPage: React.FC = () => {
         })
         setFormErrors(flat)
       } else {
-        toast.error('Failed to create user')
+        toast.error(e.response?.status === 500 ? 'Server error while creating user. Check backend logs and refresh the user list before retrying.' : 'Failed to create user')
       }
     },
     onSettled: () => {
@@ -401,7 +401,7 @@ export const UsersPage: React.FC = () => {
             <CascadingAreaPicker key={editModal?.id} value={editForm.area ?? ''} onChange={area => setEditForm(p => ({ ...p, area }))} />
           ) : (
             <Select label="Area" value={String(editForm.area ?? '')} onChange={ef('area')}
-              options={areas.map((a: any) => ({ value: a.id, label: `${a.name} (${a.pin_code}) — ${a.district_name}, ${a.state_name}` }))}
+              options={areas.map((a: any) => ({ value: a.id, label: `${a.name}${a.pin_code ? ` (${a.pin_code})` : ''} — ${a.district_name}, ${a.state_name}` }))}
               placeholder="Select area" />
           )}
 
@@ -519,8 +519,8 @@ export const UsersPage: React.FC = () => {
               <Select label={`Area *${createRole === 'leader' ? ' (checked for existing leader)' : ''}`}
                 value={form.area ?? ''} onChange={af('area')}
                 options={areas.map((a: any) => ({ value: a.id,
-                  label: `${a.name} (${a.pin_code})${a.has_leader && createRole === 'leader' ? ' ⚠️ Has leader' : ''}` }))}
-                placeholder="Select area..." />
+                  label: `${a.name}${a.pin_code ? ` (${a.pin_code})` : ''}${a.has_leader && createRole === 'leader' ? ' ⚠️ Has leader' : ''}` }))}
+                placeholder="Select area..." error={formErrors.area} />
             )}
             {createRole === 'leader' && (
               <Select

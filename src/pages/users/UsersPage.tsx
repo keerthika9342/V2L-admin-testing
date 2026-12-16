@@ -56,11 +56,14 @@ export const UsersPage: React.FC = () => {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const currentUser = useAuthStore(s => s.user)
+  const isAuthenticated = useAuthStore(s => s.isAuthenticated)
   const isSuperAdmin = currentUser?.role === 'super_admin'
   const isAdmin = currentUser?.role === 'admin' || isSuperAdmin
 
   const [roleFilter, setRoleFilter] = useState('')
   const [search, setSearch] = useState('')
+  const [searchFocused, setSearchFocused] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
 
   // Toggle active state
   const [toggleModal, setToggleModal] = useState<User | null>(null)
@@ -86,11 +89,13 @@ export const UsersPage: React.FC = () => {
   const editSubmittingRef = useRef(false)
 
   // Queries
-  const { data, isLoading } = useQuery({
-    queryKey: ['users', roleFilter, search],
+  const { data, isLoading, isPending, isError, isFetching, refetch } = useQuery({
+    queryKey: ['users', currentUser?.id, currentUser?.role, roleFilter, search.trim()],
+    enabled: isAuthenticated && currentUser != null,
+    refetchOnMount: 'always',
     queryFn: () => authApi.getUsers({
       ...(roleFilter && { role: roleFilter }),
-      ...(search && { search }),
+      ...(search.trim() && { search: search.trim() }),
     }).then(r => r.data),
   })
 
@@ -115,7 +120,8 @@ export const UsersPage: React.FC = () => {
         district_name: editModal.district_name, state_name: editModal.state_name }]
     : areas
   const levels = levelsData?.results ?? levelsData ?? []
-  const users: User[] = data?.results ?? []
+  const users: User[] = Array.isArray(data) ? data : data?.results ?? []
+  const modalOpen = createModal || !!editModal || !!toggleModal
 
   // Mutations
   const toggleMutation = useMutation({
@@ -148,13 +154,14 @@ export const UsersPage: React.FC = () => {
       }
       return adminManagementApi.createAdmin({ ...payload, role: createRole })
     },
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       const code = res.data.referral_code
       toast.success(`${createRole.charAt(0).toUpperCase() + createRole.slice(1)} created!${code ? ` Code: ${code}` : ''}`)
-      qc.invalidateQueries({ queryKey: ['users'] })
       setCreateModal(false)
       setForm({})
       setFormErrors({})
+      // Keep the existing rows while React Query refetches the active list.
+      await qc.invalidateQueries({ queryKey: ['users'], refetchType: 'active' })
     },
     onError: (e: any) => {
       const errs = e.response?.data
@@ -250,6 +257,9 @@ export const UsersPage: React.FC = () => {
 
   const openCreate = (role: CreateRole) => {
     ++editLoadRequest.current
+    searchInputRef.current?.blur()
+    setSearchFocused(false)
+    if (searchInputRef.current) searchInputRef.current.value = search
     setCreateRole(role)
     setForm({})
     setFormErrors({})
@@ -372,8 +382,21 @@ export const UsersPage: React.FC = () => {
 
       {/* Filters */}
       <div className="flex gap-3 mb-4">
-        <Input placeholder="Search name, email, mobile, code..."
-          value={search} onChange={e => setSearch(e.target.value)} className="max-w-xs" />
+        <Input ref={searchInputRef} type="search" name="v2l-user-directory-filter"
+          aria-label="Search users" autoComplete="off" autoCorrect="off" spellCheck={false}
+          placeholder="Search name, email, mobile, code..."
+          readOnly={!searchFocused || modalOpen}
+          value={search}
+          onFocus={() => { if (!modalOpen) setSearchFocused(true) }}
+          onBlur={e => { setSearchFocused(false); e.currentTarget.value = search }}
+          onChange={e => {
+            // Ignore password-manager/browser autofill outside intentional search interaction.
+            if (modalOpen || !searchFocused || document.activeElement !== e.currentTarget) {
+              e.currentTarget.value = search
+              return
+            }
+            setSearch(e.currentTarget.value)
+          }} className="max-w-xs" />
         <Select value={roleFilter} onChange={e => setRoleFilter(e.target.value)}
           options={[
             { value: 'admin', label: 'Admin' },
@@ -384,7 +407,15 @@ export const UsersPage: React.FC = () => {
           placeholder="All Roles" className="max-w-xs" />
       </div>
 
-      <Table columns={columns} data={users} loading={isLoading} />
+      {isError && (
+        <div role="alert" className="flex items-center gap-3 mb-3 text-sm text-red-600">
+          <span>Unable to load users. Please try again.</span>
+          <Button size="sm" variant="secondary" loading={isFetching} onClick={() => void refetch()}>Retry</Button>
+        </div>
+      )}
+      <Table columns={columns} data={users}
+        loading={isLoading || (isPending && !data)}
+        emptyMessage={isError ? 'Unable to load users' : 'No data found'} />
 
       {/* ── Edit User Modal ─────────────────────────────────────── */}
       <Modal open={!!editModal} onClose={() => { setEditModal(null); setEditPhoto(null) }}
@@ -530,10 +561,11 @@ export const UsersPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="Full Name *" value={form.full_name ?? ''} onChange={af('full_name')} />
-            <Input label="Email *" type="email" value={form.email ?? ''} onChange={af('email')} error={formErrors.email} />
+            <Input label="Full Name *" autoComplete="off" name="new-user-full-name" value={form.full_name ?? ''} onChange={af('full_name')} />
+            <Input label="Email *" type="email" autoComplete="off" name="new-user-email" value={form.email ?? ''} onChange={af('email')} error={formErrors.email} />
             <Input
               label="Mobile *"
+              autoComplete="off" name="new-user-mobile"
               value={form.mobile ?? ''}
               onChange={e => {
                 const digits = sanitizeMobileInput(e.target.value)
@@ -549,8 +581,8 @@ export const UsersPage: React.FC = () => {
               placeholder="9876543210"
               error={formErrors.mobile}
             />
-            <PasswordInput label="Password *" value={form.password ?? ''} onChange={af('password')} error={formErrors.password} />
-            <PasswordInput label="Confirm Password *" value={form.confirm_password ?? ''} onChange={af('confirm_password')} error={formErrors.confirm_password} />
+            <PasswordInput label="Password *" autoComplete="new-password" name="new-user-password" value={form.password ?? ''} onChange={af('password')} error={formErrors.password} />
+            <PasswordInput label="Confirm Password *" autoComplete="new-password" name="new-user-confirm-password" value={form.confirm_password ?? ''} onChange={af('confirm_password')} error={formErrors.confirm_password} />
             {usesCascadingLocation(createRole) ? (
               <CascadingAreaPicker key={createRole} value={form.area ?? ''}
                 onChange={area => { setForm(p => ({ ...p, area })); setFormErrors(p => ({ ...p, area: '' })) }}

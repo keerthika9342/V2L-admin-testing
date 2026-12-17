@@ -30,6 +30,78 @@ const isValidIndianMobile = (value: string) => /^[6-9]\d{9}$/.test(value)
 // 10th digit, or pasting a longer string, is simply ignored.
 const sanitizeMobileInput = (value: string) => value.replace(/\D/g, '').slice(0, 10)
 
+// PATCH only changed fields. Keep empty optional numbers/dates nullable and
+// never submit a display label, leader level order, or picker token as a PK.
+type EditPayload = Record<string, string | number | null>
+const fieldValue = (value: unknown) => value == null ? '' : String(value)
+const editError = (field: string, message: string) => ({ response: { data: { [field]: [message] } } })
+const positiveId = (value: unknown, field: string): number => {
+  const text = fieldValue(value).trim()
+  const id = Number(text)
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(id) || id <= 0) {
+    throw editError(field, 'Select a valid option.')
+  }
+  return id
+}
+const buildEditPayload = async (
+  role: User['role'], form: Record<string, unknown>, original: Record<string, unknown>,
+  resolveArea: (villageId: number, name: string) => Promise<number>,
+): Promise<EditPayload> => {
+  const payload: EditPayload = {}
+  const changed = (key: string) => fieldValue(form[key]) !== fieldValue(original[key])
+  for (const key of ['full_name', 'mobile', 'gender', 'blood_group', 'street', 'address', 'primary_contact']) {
+    if (changed(key)) payload[key] = fieldValue(form[key])
+  }
+  if (changed('age')) {
+    const text = fieldValue(form.age).trim()
+    const age = Number(text)
+    if (text && (!/^\d+$/.test(text) || !Number.isSafeInteger(age) || age < 0 || age > 2147483647)) {
+      throw editError('age', 'Enter a valid non-negative whole number.')
+    }
+    payload.age = text ? age : null
+  }
+  if (changed('dob')) {
+    const text = fieldValue(form.dob).trim()
+    if (text) {
+      const date = new Date(`${text}T00:00:00Z`)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text || text.startsWith('0000-')) {
+        throw editError('dob', 'Use a valid date in YYYY-MM-DD format.')
+      }
+    }
+    payload.dob = text || null
+  }
+  if (role === 'leader' && changed('leader_level_id') && fieldValue(form.leader_level_id).trim()) {
+    payload.leader_level_id = positiveId(form.leader_level_id, 'leader_level_id')
+  }
+  if (changed('area')) {
+    const area = fieldValue(form.area).trim()
+    if (!area) {
+      if (role === 'member' || role === 'beneficiary') throw editError('area', 'Select a village and area.')
+      payload.area = null
+    } else if (area.startsWith('new:')) {
+      const [, village, ...parts] = area.split(':')
+      const villageId = positiveId(village, 'area')
+      let name: string
+      try { name = decodeURIComponent(parts.join(':')).trim() }
+      catch { throw editError('area', 'Enter a valid area name.') }
+      if (!name) throw editError('area', 'Enter an area name.')
+      payload.area = positiveId(await resolveArea(villageId, name), 'area')
+    } else {
+      payload.area = positiveId(area, 'area')
+    }
+  }
+  return payload
+}
+
+const buildEditFormData = (payload: EditPayload, photo: File) => {
+  const fd = new FormData()
+  // DRF HTML/multipart fields with allow_null=True interpret an empty value
+  // as null. Keep empty strings for intentionally cleared text fields too.
+  Object.entries(payload).forEach(([key, value]) => fd.append(key, value == null ? '' : String(value)))
+  fd.append('profile_photo', photo)
+  return fd
+}
+
 // Password field with a show/hide eye toggle, built on top of the shared
 // Input component so styling and alignment stay consistent.
 const PasswordInput: React.FC<React.ComponentProps<typeof Input>> = (props) => {
@@ -84,6 +156,7 @@ export const UsersPage: React.FC = () => {
   // Edit user
   const [editModal, setEditModal] = useState<User | null>(null)
   const [editForm, setEditForm] = useState<Record<string, any>>({})
+  const editOriginal = useRef<Record<string, unknown>>({})
   const [editPhoto, setEditPhoto] = useState<File | null>(null)
   const editLoadRequest = useRef(0)
   const editSubmittingRef = useRef(false)
@@ -114,7 +187,7 @@ export const UsersPage: React.FC = () => {
   const areas = areasData?.results ?? areasData ?? []
   // A member's saved area may be on a later page of the flat area API.
   // Preserve it in the edit dropdown rather than displaying an empty selection.
-  const editAreas = editModal?.role === 'member' && editModal.area != null &&
+  const editAreas = editModal && editModal.area != null &&
     !areas.some((a: any) => String(a.id) === String(editModal.area))
     ? [...areas, { id: editModal.area, name: editModal.area_name, pin_code: editModal.pin_code,
         district_name: editModal.district_name, state_name: editModal.state_name }]
@@ -183,14 +256,18 @@ export const UsersPage: React.FC = () => {
   })
 
   const editMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: any }) => {
-      if (editPhoto) {
-        const fd = new FormData()
-        Object.entries(data).forEach(([k, v]) => { if (v !== undefined && v !== '') fd.append(k, String(v)) })
-        fd.append('profile_photo', editPhoto)
-        return adminEditApi.editUser(id, fd)
-      }
-      return adminEditApi.editUser(id, data)
+    mutationFn: async ({ id, role, form, original, photo }: {
+      id: number; role: User['role']; form: Record<string, unknown>;
+      original: Record<string, unknown>; photo: File | null
+    }) => {
+      const payload = await buildEditPayload(role, form, original, async (villageId, name) => {
+        const resolved = await geoApi.resolveBeneficiaryArea(villageId, name)
+        qc.invalidateQueries({ queryKey: ['geo-areas-by-village', String(villageId)] })
+        qc.invalidateQueries({ queryKey: ['areas-all'] })
+        return resolved.data.id
+      })
+      if (photo) return adminEditApi.editUser(id, buildEditFormData(payload, photo))
+      return adminEditApi.editUser(id, payload)
     },
     onSuccess: () => {
       toast.success('User updated successfully')
@@ -200,7 +277,7 @@ export const UsersPage: React.FC = () => {
     },
     onError: (e: any) => {
       const errs = e.response?.data
-      if (typeof errs === 'object') Object.entries(errs).forEach(([k, v]) => toast.error(`${k}: ${v}`))
+      if (errs && typeof errs === 'object') Object.entries(errs).forEach(([k, v]) => toast.error(`${k}: ${v}`))
       else toast.error('Failed to update user')
     },
     onSettled: () => {
@@ -226,19 +303,16 @@ export const UsersPage: React.FC = () => {
 
   const openEdit = async (user: User) => {
     const requestId = ++editLoadRequest.current
-    // The list endpoint omits personal fields. Load the saved Member profile
-    // before displaying or editing it, so values such as gender aren't lost.
-    if (user.role === 'member') {
-      try {
-        const response = await authApi.getUserDetail(user.id)
-        if (requestId !== editLoadRequest.current) return
-        user = { ...user, ...response.data }
-      } catch {
-        if (requestId === editLoadRequest.current) toast.error('Unable to load member details. Please try again.')
-        return
-      }
+    // Always load the full profile before editing. The list omits personal fields.
+    try {
+      const response = await authApi.getUserDetail(user.id)
+      if (requestId !== editLoadRequest.current) return
+      user = { ...user, ...response.data }
+    } catch {
+      if (requestId === editLoadRequest.current) toast.error('Unable to load user details. Please try again.')
+      return
     }
-    setEditForm({
+    const initial = {
       full_name: user.full_name,
       mobile: user.mobile,
       age: (user as any).age ?? '',
@@ -249,8 +323,12 @@ export const UsersPage: React.FC = () => {
       address: (user as any).address ?? '',
       primary_contact: (user as any).primary_contact ?? '',
       area: user.area ?? '',
-      leader_level_id: (user as any).leader_level_order ?? '',
-    })
+      // Empty means unchanged. Display the actual level ID from the lookup
+      // below; never confuse the list endpoint's level_order with its PK.
+      leader_level_id: '',
+    }
+    editOriginal.current = initial
+    setEditForm(initial)
     setEditPhoto(null)
     setEditModal(user)
   }
@@ -456,7 +534,7 @@ export const UsersPage: React.FC = () => {
 
           <Input label="Address" value={editForm.address ?? ''} onChange={ef('address')} />
 
-          {editModal?.role === 'beneficiary' ? (
+          {editModal && (editModal.role === 'beneficiary' || editModal.role === 'member') ? (
             <CascadingAreaPicker key={editModal?.id} value={editForm.area ?? ''} onChange={area => setEditForm(p => ({ ...p, area }))} />
           ) : (
             <Select label="Area" value={String(editForm.area ?? '')} onChange={ef('area')}
@@ -468,7 +546,7 @@ export const UsersPage: React.FC = () => {
           {editModal?.role === 'leader' && (
             <Select
               label="Leader Level"
-              value={String(editForm.leader_level_id ?? '')}
+              value={String(editForm.leader_level_id || levels.find((l: any) => String(l.level_order) === String((editModal as any)?.leader_level_order))?.id || '')}
               onChange={ef('leader_level_id')}
               options={levels.map((l: any) => ({
                 value: l.id,
@@ -496,19 +574,13 @@ export const UsersPage: React.FC = () => {
               onClick={() => {
                 if (editSubmittingRef.current || !editModal) return
                 editSubmittingRef.current = true
-                if (editModal.role === 'member') {
-                  const memberData = { ...editForm }
-                  delete memberData.leader_level_id
-                  // DRF expects null rather than an empty string for optional dates/integers.
-                  if (!editPhoto) {
-                    if (memberData.age === '') memberData.age = null
-                    if (memberData.dob === '') memberData.dob = null
-                    if (memberData.area === '') memberData.area = null
-                  }
-                  editMutation.mutate({ id: editModal.id, data: memberData })
-                } else {
-                  editMutation.mutate({ id: editModal.id, data: editForm })
-                }
+                editMutation.mutate({
+                  id: editModal.id,
+                  role: editModal.role,
+                  form: { ...editForm },
+                  original: { ...editOriginal.current },
+                  photo: editPhoto,
+                })
               }}>
               Save Changes
             </Button>

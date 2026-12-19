@@ -9,7 +9,8 @@ import {
   UserCircle, Network, Building2, MessageCircle, Trophy, FileStack,
 } from 'lucide-react'
 import { notificationsApi } from '../../api/notifications'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
 
 const navItems = [
   { key: 'dashboard',          icon: LayoutDashboard, path: '/dashboard' },
@@ -33,6 +34,8 @@ export const AdminLayout: React.FC = () => {
   const { t, i18n } = useTranslation()
   const { user, clearAuth } = useAuthStore()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
   const location = useLocation()
 
   // Desktop sidebar collapse state.
@@ -44,7 +47,8 @@ export const AdminLayout: React.FC = () => {
   const { data: unreadData } = useQuery({
     queryKey: ['unread-count'],
     queryFn: () => notificationsApi.unreadCount().then(r => r.data),
-    refetchInterval: 30000,
+    enabled: !isLoggingOut && !!user,
+    refetchInterval: isLoggingOut ? false : 30000,
   })
 
   // Close the mobile drawer whenever the route changes.
@@ -65,9 +69,18 @@ export const AdminLayout: React.FC = () => {
   }, [])
 
   const handleLogout = async () => {
-    await authApi.logout().catch(() => {})
-    clearAuth()
-    navigate('/login')
+    if (isLoggingOut) return
+    setIsLoggingOut(true)
+    try {
+      await authApi.logout()
+      queryClient.clear()
+      clearAuth()
+      navigate('/login', { replace: true })
+    } catch {
+      toast.error('Logout could not be confirmed. Please try again.')
+    } finally {
+      setIsLoggingOut(false)
+    }
   }
 
   const toggleLang = () => i18n.changeLanguage(i18n.language === 'en' ? 'ta' : 'en')
@@ -160,6 +173,7 @@ export const AdminLayout: React.FC = () => {
           <button
             type="button"
             onClick={handleLogout}
+            disabled={isLoggingOut}
             className="flex items-center gap-3 w-full px-2 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50"
           >
             <LogOut size={18} className="flex-shrink-0" />

@@ -1,10 +1,9 @@
-import api from './axios'
+import api, { loginSession, logoutSession } from './axios'
 
 export const authApi = {
-  login: (email: string, password: string) =>
-    api.get('/auth/csrf/').then(() => api.post('/auth/login/', { email, password })),
+  login: loginSession,
 
-  logout: () => api.post('/auth/logout/'),
+  logout: logoutSession,
 
   getProfile: () => api.get('/auth/profile/'),
 
@@ -26,7 +25,7 @@ export const authApi = {
 
 export const adminManagementApi = {
   createAdmin: (data: object) => api.post('/auth/admins/create/', data),
-  ensureReferralCode: () => api.post('/auth/ensure-referral-code/'),
+  ensureReferralCode: () => api.post('/auth/ensure-referral-code/', {}, { timeout: 15000 }),
 }
 
 export const adminEditApi = {

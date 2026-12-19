@@ -15,6 +15,7 @@ import { UserPlus, Shield, Users, Edit2, Eye, EyeOff } from 'lucide-react'
 import { hierarchyApi } from '../../api/hierarchy'
 import { CascadingAreaPicker } from './CascadingAreaPicker'
 import { geoApi } from '../../api/geo'
+import { isRegistrationEmail } from '../../utils/registrationEmail'
 
 type CreateRole = 'admin' | 'leader' | 'member' | 'beneficiary'
 
@@ -211,7 +212,7 @@ export const UsersPage: React.FC = () => {
 
   const createMutation = useMutation({
     mutationFn: async (data: Record<string, string>) => {
-      let payload = { ...data }
+      let payload = { ...data, email: (data.email ?? '').trim() } as Record<string, string>
       if (usesCascadingLocation(createRole) && payload.area?.startsWith('new:')) {
         const parts = payload.area.split(':')
         const villageId = Number(parts[1])
@@ -691,6 +692,9 @@ export const UsersPage: React.FC = () => {
               onClick={() => {
                 if (createSubmittingRef.current) return
                 const errs: Record<string, string> = {}
+                if (!isRegistrationEmail(form.email ?? '')) {
+                  errs.email = 'Enter a valid email address.'
+                }
                 if (!isValidIndianMobile(form.mobile ?? '')) {
                   errs.mobile = 'Enter a valid 10-digit Indian mobile number (e.g. 9876543210).'
                 }

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -19,6 +20,7 @@ type FormData = z.infer<typeof schema>
 export const LoginPage: React.FC = () => {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const setAuth = useAuthStore(s => s.setAuth)
 
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
@@ -47,10 +49,11 @@ export const LoginPage: React.FC = () => {
         }
       }
 
+      queryClient.clear()
       setAuth(user)
       navigate('/dashboard')
     } catch (err: any) {
-      toast.error(err.response?.data?.detail || t('auth.invalidCredentials'))
+      toast.error(err.response?.data?.detail || (!err.response || err.response.status >= 500 ? 'Unable to reach the server. Please try again.' : t('auth.invalidCredentials')))
     }
   }
 

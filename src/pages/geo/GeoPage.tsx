@@ -53,7 +53,7 @@ export const GeoPage: React.FC = () => {
       if (tab === 'villages') return modal?.type === 'create' ? geoApi.createVillage(form) : geoApi.updateVillage(modal!.data.id, form)
       return modal?.type === 'create' ? geoApi.createArea(form) : geoApi.updateArea(modal!.data.id, form)
     },
-    onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: [tab] }); setModal(null) },
+    onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: [tab] }); if (tab === 'villages') void qc.invalidateQueries({ queryKey: ['geo-villages'] }); setModal(null) },
     onError: (e: any) => toast.error(JSON.stringify(e.response?.data) || 'Error'),
   })
 
@@ -68,7 +68,7 @@ export const GeoPage: React.FC = () => {
       if (tab === 'villages') return geoApi.deleteVillage(id)
       return geoApi.deleteArea(id)
     },
-    onSuccess: () => { toast.success('Deleted'); qc.invalidateQueries({ queryKey: [tab] }); setConfirmDelete(null) },
+    onSuccess: () => { toast.success('Deleted'); qc.invalidateQueries({ queryKey: [tab] }); if (tab === 'villages') void qc.invalidateQueries({ queryKey: ['geo-villages'] }); setConfirmDelete(null) },
     onError: () => toast.error('Cannot delete — it may have dependencies'),
   })
 

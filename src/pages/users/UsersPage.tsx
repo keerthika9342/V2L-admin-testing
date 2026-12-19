@@ -24,7 +24,7 @@ const usesCascadingLocation = (role: CreateRole) => role === 'member' || role ==
 
 // Indian mobile number: exactly 10 digits, starting with 6-9 — matches the
 // backend's CreateAdminSerializer.validate_mobile.
-const isValidIndianMobile = (value: string) => /^[6-9]\d{9}$/.test(value)
+const isValidIndianMobile = (value: string) => /^[6-9][0-9]{9}$/.test(value) && value.length === 10
 
 // Strips everything but digits and hard-caps at 10 characters, so the
 // field can never hold more than a bare 10-digit number — typing past the
@@ -641,8 +641,8 @@ export const UsersPage: React.FC = () => {
               autoComplete="off" name="new-user-mobile"
               value={form.mobile ?? ''}
               onChange={e => {
-                const digits = sanitizeMobileInput(e.target.value)
-                setForm(p => ({ ...p, mobile: digits }))
+                // Keep invalid input visible so submit validation rejects it instead of silently changing the number.
+                setForm(p => ({ ...p, mobile: e.target.value }))
                 setFormErrors(p => {
                   if (!p.mobile) return p
                   const next = { ...p }

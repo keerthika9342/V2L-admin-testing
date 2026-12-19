@@ -26,6 +26,39 @@ async function allGeoPages(path: string, params: Record<string, string | number>
   return { data: rows }
 }
 
+/** Village picker only: keep every DRF page on the configured API proxy.
+ * The server can return an absolute next link to its own upstream origin.
+ * Only reuse the page number, never that origin or a changed taluk filter.
+ */
+async function allVillagePages(talukId: number) {
+  const path = '/geo/villages/'
+  const rows: any[] = []
+  const seenPages = new Set<number>()
+  const fresh = Date.now()
+  let page = 1
+  while (true) {
+    if (seenPages.has(page)) throw new Error('Village API returned a repeated next page')
+    seenPages.add(page)
+    const { data } = await api.get(path, { params: { taluk: talukId, page, _fresh: fresh } })
+    if (Array.isArray(data)) {
+      rows.push(...data)
+      break
+    }
+    if (!data || !Array.isArray(data.results)) throw new Error('Unexpected Village API response')
+    rows.push(...data.results)
+    if (!data.next) break
+    if (typeof data.next !== 'string') throw new Error('Invalid Village API next page')
+    const next = new URL(data.next, 'https://pagination.invalid/api/geo/villages/')
+    if (!['/api/geo/villages/', '/geo/villages/'].includes(next.pathname)) {
+      throw new Error('Unexpected Village API next path')
+    }
+    const nextPage = Number(next.searchParams.get('page'))
+    if (!Number.isSafeInteger(nextPage) || nextPage <= page) throw new Error('Invalid Village API next page')
+    page = nextPage
+  }
+  return { data: rows }
+}
+
 export const geoApi = {
   // Beneficiary selector only: follow every page, retaining existing DRF pagination.
   getEveryDivision: () => allGeoPages('/geo/revenue-divisions/'),
@@ -36,7 +69,7 @@ export const geoApi = {
   getAllDistricts: (stateId: number) => allGeoPages('/geo/districts/', { state: stateId }),
   getAllRevenueDivisions: (districtId: number) => allGeoPages('/geo/revenue-divisions/', { district: districtId }),
   getAllTaluks: (divisionId: number) => allGeoPages('/geo/taluks/', { revenue_division: divisionId }),
-  getAllVillages: (talukId: number) => allGeoPages('/geo/villages/', { taluk: talukId }),
+  getAllVillages: (talukId: number) => allVillagePages(talukId),
   getAllAreasByVillage: (villageId: number) => allGeoPages('/geo/areas/', { village: villageId }),
   resolveBeneficiaryArea: (village: number, name: string) => api.post('/geo/areas/resolve-beneficiary/', { village, name }),
   getAreaById: (id: number) => api.get(`/geo/areas/${id}/`),

@@ -40,12 +40,21 @@ export const CascadingAreaPicker: React.FC<{ value: string | number; onChange: (
   const talukId = talukOverride ?? String(originalTaluk?.id ?? '')
   const villageId = villageOverride ?? String(originalVillage?.id ?? '')
   const taluksQuery = useQuery({queryKey:['geo-taluks',divisionId],queryFn:()=>geoApi.getAllTaluks(Number(divisionId)).then(r=>unpack(r.data)),enabled:!!divisionId})
-  const villagesQuery = useQuery({queryKey:['geo-villages',talukId],queryFn:()=>geoApi.getAllVillages(Number(talukId)).then(r=>unpack(r.data)),enabled:!!talukId})
+  const villagesQuery = useQuery({
+    queryKey: ['geo-villages', talukId],
+    queryFn: () => geoApi.getAllVillages(Number(talukId)).then(r => unpack(r.data)),
+    enabled: !!talukId,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  })
   const areasQuery = useQuery({queryKey:['geo-areas-by-village',villageId],queryFn:()=>geoApi.getAllAreasByVillage(Number(villageId)).then(r=>unpack(r.data)),enabled:!!villageId})
   const clear = () => onChange('')
-  const busy = divisionsQuery.isLoading || taluksQuery.isLoading || villagesQuery.isLoading || areasQuery.isLoading
+  const busy = divisionsQuery.isLoading || taluksQuery.isLoading || villagesQuery.isFetching || areasQuery.isLoading
   const availableStates = states.filter(s=>String(s.country)===countryId)
   const availableDistricts = districts.filter(d=>String(d.state)===stateId)
+  const availableVillages = (villagesQuery.data ?? []).filter(v => v.is_active !== false && String(v.taluk) === talukId)
   const availableAreas = (areasQuery.data ?? []).filter(a => String(a.village) === villageId && String(a.district) === districtId)
   const pendingArea = String(value ?? '').startsWith('new:') ? String(value).split(':') : null
   const typedAreaName = pendingArea && pendingArea[1] === villageId ? decodeURIComponent(pendingArea.slice(2).join(':')) : ''
@@ -56,7 +65,7 @@ export const CascadingAreaPicker: React.FC<{ value: string | number; onChange: (
       <SearchableGeoSelect label="District *" value={districtId} placeholder="Select District" disabled={!stateId} options={opts(availableDistricts)} onChange={id=>{setDistrict(id);setDivision('');setTaluk('');setVillage('');clear()}} />
       <SearchableGeoSelect label="Revenue Division *" value={divisionId} placeholder="Select Revenue Division" disabled={!districtId} options={opts(divisions)} onChange={id=>{setDivision(id);setTaluk('');setVillage('');clear()}} />
       <SearchableGeoSelect label="Taluk *" value={talukId} placeholder="Select Taluk" disabled={!divisionId} options={opts((taluksQuery.data ?? []).filter(t => String(t.revenue_division) === divisionId))} onChange={id=>{setTaluk(id);setVillage('');clear()}} />
-      <SearchableGeoSelect label="Village *" value={villageId} placeholder="Select Village" disabled={!talukId} options={opts((villagesQuery.data ?? []).filter(v => String(v.taluk) === talukId))} onChange={id=>{setVillage(id);clear()}} />
+      <SearchableGeoSelect label="Village *" value={villageId} placeholder="Select Village" disabled={!talukId} options={opts(availableVillages)} onChange={id=>{setVillage(id);clear()}} />
       <div className="relative flex flex-col gap-1">
         <label className="text-sm font-medium text-gray-700">Area *</label>
         <input type="text" list={`beneficiary-areas-${villageId}`} aria-label="Area *"
@@ -76,6 +85,6 @@ export const CascadingAreaPicker: React.FC<{ value: string | number; onChange: (
     </div>
     {busy && <p className="text-xs text-gray-500">Loading locations...</p>}
     {(districtsError||divisionsQuery.isError||taluksQuery.isError||villagesQuery.isError||areasQuery.isError)&&<p className="text-xs text-red-600">Location API failed. Check backend migration and server.</p>}
-    {talukId && !busy && !(villagesQuery.data ?? []).length && <p className="text-xs text-amber-700">This taluk has no imported villages. Import verified official village records for this district in Geography.</p>}
+    {talukId && !busy && villagesQuery.isSuccess && !availableVillages.length && <p className="text-xs text-amber-700">This taluk has no imported villages. Import verified official village records for this district in Geography.</p>}
   </div>
 }

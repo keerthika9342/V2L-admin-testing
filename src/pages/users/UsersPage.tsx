@@ -25,6 +25,13 @@ const usesCascadingLocation = (role: CreateRole) => role === 'member' || role ==
 // Indian mobile number: exactly 10 digits, starting with 6-9 — matches the
 // backend's CreateAdminSerializer.validate_mobile.
 const isValidIndianMobile = (value: string) => /^[6-9][0-9]{9}$/.test(value) && value.length === 10
+const mobileDraftError = (value: string): string => {
+  if (/[^0-9]/.test(value)) return 'Use digits only (0–9).'
+  if (value.length > 10) return 'Only 10 digits are allowed.'
+  if (value && !/^[6-9]/.test(value)) return 'Mobile number must start with 6, 7, 8 or 9.'
+  return ''
+}
+const mobileFormatError = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.'
 
 // Strips everything but digits and hard-caps at 10 characters, so the
 // field can never hold more than a bare 10-digit number — typing past the
@@ -147,6 +154,7 @@ export const UsersPage: React.FC = () => {
   const [createRole, setCreateRole] = useState<CreateRole>('leader')
   const [form, setForm] = useState<Record<string, string>>({})
   const [formErrors, setFormErrors] = useState<Record<string, string>>({})
+  const rejectedMobileInput = useRef('')
   // Synchronous guard (a ref, not state) against a fast double-click firing
   // two create requests before the button's disabled state has re-rendered.
   // Without this, the first request can succeed (user created) while the
@@ -340,6 +348,7 @@ export const UsersPage: React.FC = () => {
     setSearchFocused(false)
     if (searchInputRef.current) searchInputRef.current.value = search
     setCreateRole(role)
+    rejectedMobileInput.current = ''
     setForm({})
     setFormErrors({})
     setCreateModal(true)
@@ -635,20 +644,39 @@ export const UsersPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input label="Full Name *" autoComplete="off" name="new-user-full-name" value={form.full_name ?? ''} onChange={af('full_name')} />
-            <Input label="Email *" type="email" autoComplete="off" name="new-user-email" value={form.email ?? ''} onChange={af('email')} error={formErrors.email} />
+            <Input label="Email *" type="email" autoComplete="off" name="new-user-email"
+              value={form.email ?? ''}
+              onChange={e => {
+                const value = e.target.value
+                setForm(p => ({ ...p, email: value }))
+                setFormErrors(p => ({ ...p, email: isRegistrationEmail(value) ? '' : 'Enter a valid email address.' }))
+              }}
+              onBlur={() => {
+                if (!isRegistrationEmail(form.email ?? '')) {
+                  setFormErrors(p => ({ ...p, email: 'Enter a valid email address.' }))
+                }
+              }}
+              error={formErrors.email} />
             <Input
               label="Mobile *"
-              autoComplete="off" name="new-user-mobile"
+              type="tel" autoComplete="off" name="new-user-mobile"
               value={form.mobile ?? ''}
               onChange={e => {
-                // Keep invalid input visible so submit validation rejects it instead of silently changing the number.
-                setForm(p => ({ ...p, mobile: e.target.value }))
-                setFormErrors(p => {
-                  if (!p.mobile) return p
-                  const next = { ...p }
-                  delete next.mobile
-                  return next
-                })
+                const value = e.target.value
+                const rejected = mobileDraftError(value)
+                rejectedMobileInput.current = rejected
+                if (rejected) {
+                  // Reject the whole invalid edit or paste; never truncate it into a different number.
+                  setFormErrors(p => ({ ...p, mobile: `${rejected} Edit the number to continue.` }))
+                  return
+                }
+                setForm(p => ({ ...p, mobile: value }))
+                setFormErrors(p => ({ ...p, mobile: isValidIndianMobile(value) ? '' : mobileFormatError }))
+              }}
+              onBlur={() => {
+                if (!rejectedMobileInput.current && !isValidIndianMobile(form.mobile ?? '')) {
+                  setFormErrors(p => ({ ...p, mobile: mobileFormatError }))
+                }
               }}
               inputMode="numeric"
               placeholder="9876543210"
@@ -695,8 +723,10 @@ export const UsersPage: React.FC = () => {
                 if (!isRegistrationEmail(form.email ?? '')) {
                   errs.email = 'Enter a valid email address.'
                 }
-                if (!isValidIndianMobile(form.mobile ?? '')) {
-                  errs.mobile = 'Enter a valid 10-digit Indian mobile number (e.g. 9876543210).'
+                if (rejectedMobileInput.current) {
+                  errs.mobile = `${rejectedMobileInput.current} Edit the number to continue.`
+                } else if (!isValidIndianMobile(form.mobile ?? '')) {
+                  errs.mobile = mobileFormatError
                 }
                 if (usesCascadingLocation(createRole) && !form.area) {
                   errs.area = 'Select a village and enter or select an area.'
